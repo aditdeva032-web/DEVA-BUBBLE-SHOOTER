@@ -1,0 +1,576 @@
+#include <iostream>
+#include <array>
+#include <vector>
+#include <queue>
+#include <random>
+#include <algorithm>
+#include <cmath>
+#include <termios.h>
+#include <unistd.h>
+
+using namespace std;
+
+constexpr int ROWS = 10;
+constexpr int COLS = 20;
+
+using Board = array<array<char, COLS>, ROWS>;
+
+const string RESET = "\033[0m";
+const string RED = "\033[1;31m";
+const string GREEN = "\033[1;32m";
+const string YELLOW = "\033[1;33m";
+const string BLUE = "\033[1;34m";
+const string MAGENTA = "\033[1;35m";
+const string CYAN = "\033[1;36m";
+const string WHITE = "\033[1;37m";
+
+const string colors[] = {
+    RED, GREEN, YELLOW, BLUE, MAGENTA
+};
+
+const char bubbleTypes[] = {'R', 'G', 'Y', 'B', 'M'};
+
+mt19937 rng(random_device{}());
+
+char randomBubble() {
+    return bubbleTypes[rng() % 5];
+}
+
+string colorOf(char bubble) {
+    for (int i = 0; i < 5; i++) {
+        if (bubble == bubbleTypes[i])
+            return colors[i];
+    }
+    return RESET;
+}
+
+// Terminal keyboard input
+char readKey() {
+    termios oldSettings, newSettings;
+
+    tcgetattr(STDIN_FILENO, &oldSettings);
+    newSettings = oldSettings;
+
+    newSettings.c_lflag &= ~(ICANON | ECHO);
+    tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+
+    char key = 0;
+    read(STDIN_FILENO, &key, 1);
+
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+
+    return key;
+}
+
+void clearScreen() {
+    cout << "\033[2J\033[H";
+}
+
+void showTitle() {
+    cout << CYAN;
+    cout << "==========================================\n";
+    cout << "          DEVA BUBBLE SHOOTER             \n";
+    cout << "==========================================\n";
+    cout << RESET;
+}
+
+void showMenu() {
+    cout << "\n============== MAIN MENU ==============\n";
+    cout << GREEN << "  [1] " << WHITE << "START GAME\n";
+    cout << YELLOW << "  [2] " << WHITE << "HOW TO PLAY\n";
+    cout << BLUE << "  [3] " << WHITE << "ABOUT GAME\n";
+    cout << RED << "  [4] " << WHITE << "EXIT\n";
+    cout << RESET;
+    cout << "=======================================\n";
+}
+
+void showInstructions() {
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\nHOW TO PLAY\n" << RESET;
+    cout << "A / D : Move aiming column left / right\n";
+    cout << "SPACE : Shoot a bubble\n";
+    cout << "Q     : Return to main menu\n";
+    cout << "\nMatch at least 3 connected bubbles\n";
+    cout << "of the same color to earn points.\n";
+    cout << "\nPress ENTER to return...";
+
+    cin.get();
+}
+
+void showAbout() {
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\nABOUT GAME\n" << RESET;
+    cout << "Game Name : DEVA BUBBLE SHOOTER\n";
+    cout << "Language  : C++17\n";
+    cout << "Platform  : Terminal\n";
+    cout << "Version   : 0.4.0\n";
+    cout << "Developer : DEVA ARDITIA SUWITKA\n";
+
+    cout << "\nPress ENTER to return...";
+    cin.get();
+}
+
+void initializeBoard(Board &board) {
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            board[r][c] = '.';
+        }
+    }
+
+    // Create the initial bubble formation
+    for (int r = 0; r < 4; r++) {
+        for (int c = 0; c < COLS; c++) {
+            board[r][c] = randomBubble();
+        }
+    }
+}
+
+void drawBoard(const Board &board, int aimColumn,
+               char current, char next,
+               int score, int level, int target,
+               float projectileX = -1,
+               float projectileY = -1,
+               bool projectileActive = false) {
+
+    clearScreen();
+    showTitle();
+
+    cout << WHITE
+         << " LEVEL: " << level
+         << "    SCORE: " << score
+         << "    TARGET: " << target
+         << RESET << "\n\n";
+
+    cout << CYAN << "       BUBBLE BOARD\n" << RESET;
+    cout << "   +------------------------------------------------------------+\n";
+
+    for (int r = 0; r < ROWS; r++) {
+        cout << "   | ";
+
+        for (int c = 0; c < COLS; c++) {
+            int pr = static_cast<int>(projectileY);
+            int pc = static_cast<int>(projectileX);
+
+            if (projectileActive && r == pr && c == pc) {
+                cout << colorOf(current) << " O " << RESET;
+            } else if (board[r][c] == '.') {
+                cout << " . ";
+            } else {
+                cout << colorOf(board[r][c])
+                     << " O " << RESET;
+            }
+        }
+
+        cout << " |\n";
+    }
+
+    cout << "   +------------------------------------------------------------+\n";
+    cout << "     ";
+
+    for (int c = 0; c < COLS; c++) {
+        if (c == aimColumn)
+            cout << CYAN << " ↑ " << RESET;
+        else
+            cout << "   ";
+    }
+
+    cout << "\n\n";
+
+    cout << "             " << colorOf(current)
+         << "  O  " << RESET << "\n";
+    cout << "              SHOOTER\n\n";
+
+    cout << " NEXT BUBBLE: " << colorOf(next)
+         << " O " << RESET << "\n\n";
+
+    cout << YELLOW
+         << " A: LEFT   D: RIGHT   SPACE: SHOOT   Q: MENU\n"
+         << RESET;
+}
+
+// Find all connected bubbles of the same color
+vector<pair<int, int>> findCluster(
+    const Board &board, int startRow, int startCol) {
+
+    vector<pair<int, int>> cluster;
+    bool visited[ROWS][COLS] = {};
+
+    char target = board[startRow][startCol];
+
+    if (target == '.')
+        return cluster;
+
+    queue<pair<int, int>> q;
+    q.push({startRow, startCol});
+    visited[startRow][startCol] = true;
+
+    const int dr[] = {-1, 1, 0, 0};
+    const int dc[] = {0, 0, -1, 1};
+
+    while (!q.empty()) {
+        auto [r, c] = q.front();
+        q.pop();
+
+        cluster.push_back({r, c});
+
+        for (int i = 0; i < 4; i++) {
+            int nr = r + dr[i];
+            int nc = c + dc[i];
+
+            if (nr < 0 || nr >= ROWS ||
+                nc < 0 || nc >= COLS)
+                continue;
+
+            if (!visited[nr][nc] &&
+                board[nr][nc] == target) {
+
+                visited[nr][nc] = true;
+                q.push({nr, nc});
+            }
+        }
+    }
+
+    return cluster;
+}
+
+// Remove bubbles no longer connected to the ceiling
+void removeFloatingBubbles(Board &board) {
+    bool connected[ROWS][COLS] = {};
+    queue<pair<int, int>> q;
+
+    for (int c = 0; c < COLS; c++) {
+        if (board[0][c] != '.') {
+            connected[0][c] = true;
+            q.push({0, c});
+        }
+    }
+
+    const int dr[] = {-1, 1, 0, 0};
+    const int dc[] = {0, 0, -1, 1};
+
+    while (!q.empty()) {
+        auto [r, c] = q.front();
+        q.pop();
+
+        for (int i = 0; i < 4; i++) {
+            int nr = r + dr[i];
+            int nc = c + dc[i];
+
+            if (nr < 0 || nr >= ROWS ||
+                nc < 0 || nc >= COLS)
+                continue;
+
+            if (!connected[nr][nc] &&
+                board[nr][nc] != '.') {
+
+                connected[nr][nc] = true;
+                q.push({nr, nc});
+            }
+        }
+    }
+
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            if (board[r][c] != '.' &&
+                !connected[r][c]) {
+                board[r][c] = '.';
+            }
+        }
+    }
+}
+
+bool addTopRow(Board &board) {
+    // Check whether adding a row would overflow
+    for (int c = 0; c < COLS; c++) {
+        if (board[ROWS - 1][c] != '.')
+            return false;
+    }
+
+    for (int r = ROWS - 1; r > 0; r--) {
+        board[r] = board[r - 1];
+    }
+
+    for (int c = 0; c < COLS; c++) {
+        board[0][c] = randomBubble();
+    }
+
+    return true;
+}
+
+// Main Bubble Shooter engine
+
+// Find the nearest empty cell beside a collision
+pair<int, int> findLandingCell(
+    const Board &board, int hitRow, int hitCol,
+    float px, float py) {
+
+    pair<int, int> best = {-1, -1};
+    float bestDistance = 999999.0f;
+
+    for (int dr = -1; dr <= 1; dr++) {
+        for (int dc = -1; dc <= 1; dc++) {
+            int r = hitRow + dr;
+            int c = hitCol + dc;
+
+            if (r < 0 || r >= ROWS ||
+                c < 0 || c >= COLS)
+                continue;
+
+            if (board[r][c] != '.')
+                continue;
+
+            float dx = (c + 0.5f) - px;
+            float dy = (r + 0.5f) - py;
+            float distance = dx * dx + dy * dy;
+
+            if (distance < bestDistance) {
+                bestDistance = distance;
+                best = {r, c};
+            }
+        }
+    }
+
+    return best;
+}
+
+// Find an empty position in the top row
+pair<int, int> findTopLanding(
+    const Board &board, float px) {
+
+    pair<int, int> best = {-1, -1};
+    float bestDistance = 999999.0f;
+
+    for (int c = 0; c < COLS; c++) {
+        if (board[0][c] != '.')
+            continue;
+
+        float dx = (c + 0.5f) - px;
+        float distance = dx * dx;
+
+        if (distance < bestDistance) {
+            bestDistance = distance;
+            best = {0, c};
+        }
+    }
+
+    return best;
+}
+
+void playGame() {
+    Board board;
+    initializeBoard(board);
+
+    int aimColumn = COLS / 2;
+    int angle = 0;
+
+    int score = 0;
+    int level = 1;
+    int target = 100;
+
+    char current = randomBubble();
+    char next = randomBubble();
+
+    bool gameOver = false;
+
+    while (!gameOver) {
+        drawBoard(board, aimColumn, current, next,
+                  score, level, target);
+
+        cout << " AIM ANGLE: " << angle << " degrees\n";
+
+        char key = readKey();
+
+        if (key == 'q' || key == 'Q')
+            break;
+
+        if (key == 'a' || key == 'A') {
+            aimColumn = max(1, aimColumn - 1);
+            angle = 0;
+        }
+
+        else if (key == 'd' || key == 'D') {
+            aimColumn = min(COLS - 1, aimColumn + 1);
+            angle = 0;
+        }
+
+        else if (key == ' ') {
+            // Projectile starts below the bubble board
+            float px = aimColumn + 0.5f;
+            float py = ROWS + 0.5f;
+
+            float radians = angle * 3.14159265f / 180.0f;
+            float vx = 0.0f;
+            float vy = -0.12f;
+
+            bool landed = false;
+            int landingRow = -1;
+            int landingCol = -1;
+
+            while (!landed) {
+                px += vx;
+                py += vy;
+
+                // Detect collision with existing bubbles
+                bool hit = false;
+                int hitRow = -1;
+                int hitCol = -1;
+
+                for (int r = 0; r < ROWS && !hit; r++) {
+                    for (int c = 0; c < COLS; c++) {
+                        if (board[r][c] == '.')
+                            continue;
+
+                        float dx = (c + 0.5f) - px;
+                        float dy = (r + 0.5f) - py;
+
+                        if (dx * dx + dy * dy <= 0.72f * 0.72f) {
+                            hit = true;
+                            hitRow = r;
+                            hitCol = c;
+                            break;
+                        }
+                    }
+                }
+
+                if (hit) {
+                    auto landing = findLandingCell(
+                        board, hitRow, hitCol, px, py);
+
+                    landingRow = landing.first;
+                    landingCol = landing.second;
+                    landed = true;
+                }
+
+                // Reached the top of the board
+                if (!landed && py <= 0.25f) {
+                    auto landing = findTopLanding(board, px);
+
+                    landingRow = landing.first;
+                    landingCol = landing.second;
+                    landed = true;
+                }
+
+                // Render moving bubble
+                if (!landed) {
+                    drawBoard(board, aimColumn, current, next,
+                              score, level, target,
+                              px, py, true);
+
+                    cout << " AIM ANGLE: " << angle << " degrees\n";
+                    cout.flush();
+                    usleep(25000);
+                }
+            }
+
+            if (landingRow == -1 || landingCol == -1) {
+                gameOver = true;
+                continue;
+            }
+
+            board[landingRow][landingCol] = current;
+
+            auto cluster = findCluster(
+                board, landingRow, landingCol);
+
+            if (cluster.size() >= 3) {
+                int removed = static_cast<int>(cluster.size());
+
+                for (auto [r, c] : cluster) {
+                    board[r][c] = '.';
+                }
+
+                score += removed * 10;
+
+                removeFloatingBubbles(board);
+
+                while (score >= target) {
+                    level++;
+                    target += 100;
+
+                    if (!addTopRow(board)) {
+                        gameOver = true;
+                        break;
+                    }
+                }
+            }
+
+            for (int c = 0; c < COLS; c++) {
+                if (board[ROWS - 1][c] != '.') {
+                    gameOver = true;
+                    break;
+                }
+            }
+
+            current = next;
+            next = randomBubble();
+        }
+    }
+
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\n          GAME OVER / SESSION ENDED\n"
+         << RESET;
+
+    cout << "Final Score : " << score << "\n";
+    cout << "Level       : " << level << "\n";
+
+    cout << "\nPress any key to return to menu...";
+    readKey();
+}
+
+int main() {
+    while (true) {
+        clearScreen();
+        showTitle();
+        showMenu();
+
+        cout << YELLOW << "\nSelect menu: " << RESET;
+
+        int choice;
+
+        if (!(cin >> choice)) {
+            cin.clear();
+            cin.ignore(10000, '\n');
+            cout << RED << "Invalid input!\n" << RESET;
+            cout << "Press ENTER...";
+            cin.get();
+            continue;
+        }
+
+        cin.ignore(10000, '\n');
+
+        switch (choice) {
+            case 1:
+                playGame();
+                break;
+
+            case 2:
+                showInstructions();
+                break;
+
+            case 3:
+                showAbout();
+                break;
+
+            case 4:
+                clearScreen();
+                cout << CYAN
+                     << "\nThanks for playing DEVA BUBBLE SHOOTER!\n"
+                     << RESET;
+                return 0;
+
+            default:
+                cout << RED << "\nInvalid menu selection!\n"
+                     << RESET;
+                cout << "Press ENTER...";
+                cin.get();
+        }
+    }
+
+    return 0;
+}

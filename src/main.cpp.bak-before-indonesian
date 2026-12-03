@@ -1,0 +1,824 @@
+#include <iostream>
+#include <array>
+#include <vector>
+#include <queue>
+#include <random>
+#include <algorithm>
+#include <termios.h>
+#include <unistd.h>
+
+using namespace std;
+
+constexpr int ROWS = 10;
+constexpr int COLS = 20;
+constexpr int COLOR_COUNT = 5;
+
+using Board = array<array<char, COLS>, ROWS>;
+
+const string RESET   = "\033[0m";
+const string RED     = "\033[1;31m";
+const string GREEN   = "\033[1;32m";
+const string YELLOW  = "\033[1;33m";
+const string BLUE    = "\033[1;34m";
+const string MAGENTA = "\033[1;35m";
+const string CYAN    = "\033[1;36m";
+const string WHITE   = "\033[1;37m";
+
+const char bubbleTypes[COLOR_COUNT] = {'R', 'G', 'Y', 'B', 'M'};
+
+const string colors[COLOR_COUNT] = {
+    RED, GREEN, YELLOW, BLUE, MAGENTA
+};
+
+mt19937 rng(random_device{}());
+
+vector<char> ammoBag;
+int ammoIndex = 0;
+
+void refillAmmo() {
+    ammoBag.assign(bubbleTypes, bubbleTypes + COLOR_COUNT);
+    shuffle(ammoBag.begin(), ammoBag.end(), rng);
+    ammoIndex = 0;
+}
+
+char randomBubble() {
+    if (ammoIndex >= static_cast<int>(ammoBag.size()))
+        refillAmmo();
+
+    return ammoBag[ammoIndex++];
+}
+
+string colorOf(char bubble) {
+    for (int i = 0; i < COLOR_COUNT; i++)
+        if (bubble == bubbleTypes[i])
+            return colors[i];
+
+    if (bubble == '#')
+        return WHITE;
+
+    return RESET;
+}
+
+char nextColor(char bubble) {
+    for (int i = 0; i < COLOR_COUNT; i++)
+        if (bubble == bubbleTypes[i])
+            return bubbleTypes[(i + 1) % COLOR_COUNT];
+
+    return bubbleTypes[0];
+}
+
+char readKey() {
+    termios oldSettings, newSettings;
+
+    tcgetattr(STDIN_FILENO, &oldSettings);
+    newSettings = oldSettings;
+    newSettings.c_lflag &= ~(ICANON | ECHO);
+    newSettings.c_cc[VMIN] = 1;
+    newSettings.c_cc[VTIME] = 0;
+
+    tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
+
+    char key = 0;
+    read(STDIN_FILENO, &key, 1);
+
+    tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
+    return key;
+}
+
+void clearScreen() {
+    cout << "\033[2J\033[H";
+}
+
+void pauseAnimation(int milliseconds) {
+    usleep(milliseconds * 1000);
+}
+
+void showTitle() {
+    cout << CYAN;
+    cout << "============================================================\n";
+    cout << "                 DEVA BUBBLE SHOOTER\n";
+    cout << "                    CHALLENGE MODE\n";
+    cout << "============================================================\n";
+    cout << RESET;
+}
+
+string challengeName(int level) {
+    switch ((level - 1) % 6) {
+        case 0: return "COLOR FORMATION";
+        case 1: return "FLOATING ISLAND";
+        case 2: return "STONE GUARD";
+        case 3: return "NARROW PASSAGE";
+        case 4: return "COLOR MISSION";
+        default: return "THE GUARDIAN";
+    }
+}
+
+string challengeDescription(int level) {
+    switch ((level - 1) % 6) {
+        case 0:
+            return "Clear connected color groups efficiently.";
+        case 1:
+            return "Drop disconnected islands by breaking support.";
+        case 2:
+            return "Break stone guards by popping adjacent bubbles.";
+        case 3:
+            return "Find the open columns between dense formations.";
+        case 4:
+            return "Clear the board and complete the target color mission.";
+        default:
+            return "Destroy the guardian stones and clear its formation.";
+    }
+}
+
+void showMenu() {
+    cout << "\n==================== MAIN MENU ====================\n";
+    cout << GREEN << " [1] " << WHITE << "START CHALLENGE\n";
+    cout << YELLOW << " [2] " << WHITE << "HOW TO PLAY\n";
+    cout << BLUE << " [3] " << WHITE << "ABOUT GAME\n";
+    cout << RED << " [4] " << WHITE << "EXIT\n";
+    cout << RESET;
+    cout << "===================================================\n";
+}
+
+void showInstructions() {
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\nHOW TO PLAY\n" << RESET;
+    cout << "A      : Move shooter left\n";
+    cout << "D      : Move shooter right\n";
+    cout << "SPACE  : Shoot straight upward\n";
+    cout << "X      : Swap current and next bubble\n";
+    cout << "Q      : Return to main menu\n\n";
+
+    cout << "Match at least 3 connected bubbles of the same color.\n";
+    cout << "Stone (#) cannot be matched directly.\n";
+    cout << "Pop nearby color groups to break adjacent stones.\n";
+    cout << "Floating groups fall when they lose ceiling support.\n";
+    cout << "Some levels have a limited number of shots.\n";
+    cout << "There is no time limit.\n";
+
+    cout << "\nPress ENTER to return...";
+    cin.get();
+}
+
+void showAbout() {
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\nABOUT GAME\n" << RESET;
+    cout << "Game Name : DEVA BUBBLE SHOOTER\n";
+    cout << "Mode      : Challenge Mode\n";
+    cout << "Language  : C++17\n";
+    cout << "Platform  : Terminal\n";
+    cout << "Version   : 0.7.0\n";
+    cout << "Developer : DEVA ARDITIA SUWITKA\n";
+
+    cout << "\nPress ENTER to return...";
+    cin.get();
+}
+
+void emptyBoard(Board &board) {
+    for (auto &row : board)
+        row.fill('.');
+}
+
+int countBubbles(const Board &board) {
+    int total = 0;
+
+    for (const auto &row : board)
+        for (char cell : row)
+            if (cell != '.' && cell != '#')
+                total++;
+
+    return total;
+}
+
+int countStones(const Board &board) {
+    int total = 0;
+
+    for (const auto &row : board)
+        for (char cell : row)
+            if (cell == '#')
+                total++;
+
+    return total;
+}
+
+int countColor(const Board &board, char target) {
+    int total = 0;
+
+    for (const auto &row : board)
+        for (char cell : row)
+            if (cell == target)
+                total++;
+
+    return total;
+}
+
+// Every level has a different formation mechanic.
+void initializeBoard(Board &board, int level) {
+    emptyBoard(board);
+
+    int type = (level - 1) % 6;
+    int cycle = (level - 1) / 6;
+
+    int height = min(2 + level / 2, 7);
+
+    // Main color formations.
+    for (int group = 0; group < 5; group++) {
+        int start = group * 4;
+        int groupHeight = height;
+
+        if (type == 1)
+            groupHeight = max(2, height - (group % 2));
+
+        if (type == 3)
+            groupHeight = max(2, height - ((group + 1) % 3));
+
+        if (type == 5)
+            groupHeight = min(7, height + (group % 2));
+
+        char color = bubbleTypes[
+            (group + cycle + type) % COLOR_COUNT
+        ];
+
+        for (int r = 0; r < groupHeight; r++) {
+            for (int c = start; c < start + 4; c++) {
+                board[r][c] = color;
+            }
+        }
+    }
+
+    // Level 2: unsupported floating islands.
+    if (type == 1) {
+        for (int r = 4; r <= 5; r++) {
+            for (int c = 8; c <= 11; c++) {
+                board[r][c] = bubbleTypes[(cycle + 2) % 5];
+            }
+        }
+    }
+
+    // Level 3: stone guards.
+    if (type == 2) {
+        for (int c = 2; c < COLS; c += 5) {
+            int r = min(height - 1, 4);
+            board[r][c] = '#';
+        }
+    }
+
+    // Level 4: narrow shooting passages.
+    if (type == 3) {
+        for (int r = 0; r < height; r++) {
+            board[r][9] = '.';
+            board[r][10] = '.';
+        }
+    }
+
+    // Level 5: target color is displayed in the HUD.
+    if (type == 4) {
+        char target = bubbleTypes[(level + cycle) % 5];
+
+        // Ensure the target color is present.
+        for (int c = 0; c < 4; c++)
+            board[0][c] = target;
+    }
+
+    // Level 6: guardian stones.
+    if (type == 5) {
+        int middle = COLS / 2;
+
+        for (int r = 1; r < min(height, 6); r += 2) {
+            board[r][middle - 1] = '#';
+            board[r][middle] = '#';
+        }
+    }
+}
+
+vector<pair<int, int>> findCluster(
+    const Board &board,
+    int startRow,
+    int startCol
+) {
+    vector<pair<int, int>> cluster;
+
+    if (startRow < 0 || startRow >= ROWS ||
+        startCol < 0 || startCol >= COLS)
+        return cluster;
+
+    char target = board[startRow][startCol];
+
+    if (target == '.' || target == '#')
+        return cluster;
+
+    bool visited[ROWS][COLS] = {};
+    queue<pair<int, int>> q;
+
+    q.push({startRow, startCol});
+    visited[startRow][startCol] = true;
+
+    const int dr[] = {-1, 1, 0, 0};
+    const int dc[] = {0, 0, -1, 1};
+
+    while (!q.empty()) {
+        auto [r, c] = q.front();
+        q.pop();
+
+        cluster.push_back({r, c});
+
+        for (int i = 0; i < 4; i++) {
+            int nr = r + dr[i];
+            int nc = c + dc[i];
+
+            if (nr < 0 || nr >= ROWS ||
+                nc < 0 || nc >= COLS)
+                continue;
+
+            if (!visited[nr][nc] &&
+                board[nr][nc] == target) {
+                visited[nr][nc] = true;
+                q.push({nr, nc});
+            }
+        }
+    }
+
+    return cluster;
+}
+
+// Remove bubbles and stones that are no longer connected to the ceiling.
+int removeFloatingBubbles(Board &board) {
+    bool connected[ROWS][COLS] = {};
+    queue<pair<int, int>> q;
+
+    for (int c = 0; c < COLS; c++) {
+        if (board[0][c] != '.') {
+            connected[0][c] = true;
+            q.push({0, c});
+        }
+    }
+
+    const int dr[] = {-1, 1, 0, 0};
+    const int dc[] = {0, 0, -1, 1};
+
+    while (!q.empty()) {
+        auto [r, c] = q.front();
+        q.pop();
+
+        for (int i = 0; i < 4; i++) {
+            int nr = r + dr[i];
+            int nc = c + dc[i];
+
+            if (nr < 0 || nr >= ROWS ||
+                nc < 0 || nc >= COLS)
+                continue;
+
+            if (!connected[nr][nc] &&
+                board[nr][nc] != '.') {
+                connected[nr][nc] = true;
+                q.push({nr, nc});
+            }
+        }
+    }
+
+    int removed = 0;
+
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            if (board[r][c] != '.' && !connected[r][c]) {
+                board[r][c] = '.';
+                removed++;
+            }
+        }
+    }
+
+    return removed;
+}
+
+// A stone breaks when a matching cluster is popped beside it.
+int damageAdjacentStones(
+    Board &board,
+    const vector<pair<int, int>> &cluster
+) {
+    bool hit[ROWS][COLS] = {};
+    const int dr[] = {-1, 1, 0, 0};
+    const int dc[] = {0, 0, -1, 1};
+
+    for (auto [r, c] : cluster) {
+        for (int i = 0; i < 4; i++) {
+            int nr = r + dr[i];
+            int nc = c + dc[i];
+
+            if (nr >= 0 && nr < ROWS &&
+                nc >= 0 && nc < COLS &&
+                board[nr][nc] == '#') {
+                hit[nr][nc] = true;
+            }
+        }
+    }
+
+    int broken = 0;
+
+    for (int r = 0; r < ROWS; r++) {
+        for (int c = 0; c < COLS; c++) {
+            if (hit[r][c]) {
+                board[r][c] = '.';
+                broken++;
+            }
+        }
+    }
+
+    return broken;
+}
+
+bool boardIsEmpty(const Board &board) {
+    for (const auto &row : board)
+        for (char cell : row)
+            if (cell != '.')
+                return false;
+
+    return true;
+}
+
+bool bottomReached(const Board &board) {
+    for (int c = 0; c < COLS; c++)
+        if (board[ROWS - 1][c] != '.')
+            return true;
+
+    return false;
+}
+
+// The projectile travels vertically and attaches beneath
+// the lowest occupied cell in its selected column.
+int findLandingRow(const Board &board, int column) {
+    for (int r = ROWS - 1; r >= 0; r--) {
+        if (board[r][column] != '.')
+            return r + 1;
+    }
+
+    return 0;
+}
+
+char targetColorForLevel(int level) {
+    return bubbleTypes[(level + (level - 1) / 6) % 5];
+}
+
+void drawBoard(
+    const Board &board,
+    int aimColumn,
+    char current,
+    char next,
+    int score,
+    int level,
+    int shotsLeft,
+    int shotLimit,
+    int projectileRow = -1
+) {
+    clearScreen();
+    showTitle();
+
+    cout << WHITE
+         << " LEVEL: " << level
+         << "   SCORE: " << score
+         << "   CHALLENGE: " << challengeName(level)
+         << RESET << "\n";
+
+    if (shotLimit > 0)
+        cout << YELLOW << " SHOTS LEFT: " << shotsLeft
+             << " / " << shotLimit << RESET << "\n";
+    else
+        cout << GREEN << " SHOTS: UNLIMITED" << RESET << "\n";
+
+    if ((level - 1) % 6 == 4) {
+        char target = targetColorForLevel(level);
+        cout << " TARGET COLOR: "
+             << colorOf(target) << " O " << RESET
+             << "\n";
+    }
+
+    cout << "\n";
+    cout << "   +------------------------------------------------------------+\n";
+
+    for (int r = 0; r < ROWS; r++) {
+        cout << "   |";
+
+        for (int c = 0; c < COLS; c++) {
+            if (r == projectileRow && c == aimColumn) {
+                cout << colorOf(current) << " O " << RESET;
+            } else if (board[r][c] == '.') {
+                cout << " . ";
+            } else if (board[r][c] == '#') {
+                cout << WHITE << " # " << RESET;
+            } else {
+                cout << colorOf(board[r][c]) << " O " << RESET;
+            }
+        }
+
+        cout << "|\n";
+    }
+
+    cout << "   +------------------------------------------------------------+\n";
+    cout << "    ";
+
+    for (int c = 0; c < COLS; c++) {
+        if (c == aimColumn)
+            cout << CYAN << " ↑ " << RESET;
+        else
+            cout << "   ";
+    }
+
+    cout << "\n\n";
+    cout << " CURRENT: " << colorOf(current) << " O " << RESET;
+    cout << "       NEXT: " << colorOf(next) << " O " << RESET;
+
+    cout << "\n\n";
+    cout << YELLOW;
+    cout << " A: LEFT   D: RIGHT   SPACE: SHOOT\n";
+    cout << " X: SWAP   Q: MENU\n";
+    cout << RESET;
+}
+
+void showLevelIntro(int level) {
+    clearScreen();
+    showTitle();
+
+    cout << YELLOW << "\n\n";
+    cout << "               LEVEL " << level << "\n";
+    cout << "          " << challengeName(level) << "\n";
+    cout << RESET;
+
+    cout << "\n" << challengeDescription(level) << "\n";
+
+    if (level >= 5)
+        cout << RED << "\nLIMITED SHOTS: PLAN EVERY MOVE!\n" << RESET;
+    else
+        cout << GREEN << "\nNO SHOT LIMIT. PLAN YOUR STRATEGY!\n" << RESET;
+
+    cout.flush();
+    pauseAnimation(1800);
+}
+
+void showWinAnimation(int level, int score, int bonus) {
+    const string frames[] = {
+        "      *       .       *       .       *",
+        "   .      *       .       *      .",
+        "      *       .       *       .       *",
+        "   *      .       *       .      *"
+    };
+
+    for (int i = 0; i < 6; i++) {
+        clearScreen();
+        showTitle();
+
+        cout << YELLOW << "\n\n";
+        cout << frames[i % 4] << "\n\n";
+        cout << RESET;
+
+        cout << GREEN;
+        cout << "        ********************************\n";
+        cout << "              LEVEL COMPLETED!\n";
+        cout << "        ********************************\n";
+        cout << RESET;
+
+        cout << "\n        Level       : " << level;
+        cout << "\n        Score       : " << score;
+        cout << "\n        Level Bonus : " << bonus;
+
+        cout << YELLOW << "\n\n";
+        cout << frames[(i + 1) % 4] << "\n";
+        cout << RESET;
+
+        cout.flush();
+        pauseAnimation(220);
+    }
+
+    clearScreen();
+    showTitle();
+
+    cout << GREEN;
+    cout << "\n\n";
+    cout << "        *** LEVEL " << level << " CLEARED! ***\n";
+    cout << RESET;
+
+    cout << "\n        Preparing the next challenge...";
+    cout.flush();
+    pauseAnimation(1300);
+}
+
+void showGameOver(int level, int score) {
+    clearScreen();
+    showTitle();
+
+    cout << RED;
+    cout << "\n\n             G A M E   O V E R\n";
+    cout << RESET;
+
+    cout << "\n       Last level : " << level;
+    cout << "\n       Final score: " << score;
+    cout << "\n\n       Press any key to return to menu...";
+
+    readKey();
+}
+
+void playGame() {
+    int level = 1;
+    int score = 0;
+
+    bool quit = false;
+    bool gameOver = false;
+
+    refillAmmo();
+
+    while (!quit && !gameOver) {
+        showLevelIntro(level);
+
+        Board board;
+        initializeBoard(board, level);
+
+        int aimColumn = COLS / 2;
+
+        char current = randomBubble();
+        char next = randomBubble();
+
+        // Limited shots begin at level 5.
+        int shotLimit = level >= 5
+            ? max(24, 42 - min(level, 18))
+            : 0;
+
+        int shotsLeft = shotLimit;
+        bool wonLevel = false;
+
+        while (!wonLevel && !gameOver && !quit) {
+            drawBoard(
+                board, aimColumn, current, next,
+                score, level, shotsLeft, shotLimit
+            );
+
+            char key = readKey();
+
+            if (key == 'q' || key == 'Q') {
+                quit = true;
+            }
+
+            else if (key == 'a' || key == 'A') {
+                aimColumn = max(0, aimColumn - 1);
+            }
+
+            else if (key == 'd' || key == 'D') {
+                aimColumn = min(COLS - 1, aimColumn + 1);
+            }
+
+            else if (key == 'x' || key == 'X') {
+                swap(current, next);
+            }
+
+            else if (key == ' ') {
+                if (shotLimit > 0 && shotsLeft <= 0) {
+                    gameOver = true;
+                    continue;
+                }
+
+                int landingRow = findLandingRow(board, aimColumn);
+
+                if (landingRow >= ROWS) {
+                    gameOver = true;
+                    continue;
+                }
+
+                if (shotLimit > 0)
+                    shotsLeft--;
+
+                // Straight projectile animation.
+                for (int r = ROWS - 1; r >= landingRow; r--) {
+                    drawBoard(
+                        board, aimColumn, current, next,
+                        score, level, shotsLeft, shotLimit, r
+                    );
+
+                    cout.flush();
+                    pauseAnimation(40);
+                }
+
+                board[landingRow][aimColumn] = current;
+
+                auto cluster = findCluster(
+                    board, landingRow, aimColumn
+                );
+
+                if (cluster.size() >= 3) {
+                    int removed = static_cast<int>(cluster.size());
+
+                    // Damage adjacent stones before removing the cluster.
+                    int brokenStones =
+                        damageAdjacentStones(board, cluster);
+
+                    for (auto [r, c] : cluster)
+                        board[r][c] = '.';
+
+                    int fallen = removeFloatingBubbles(board);
+
+                    score += removed * 10;
+                    score += brokenStones * 25;
+                    score += fallen * 15;
+
+                }
+
+                // Victory is checked before defeat.
+                if (boardIsEmpty(board)) {
+                    wonLevel = true;
+                } else if (bottomReached(board)) {
+                    gameOver = true;
+                } else if (shotLimit > 0 && shotsLeft <= 0) {
+                    gameOver = true;
+                }
+
+                if (!wonLevel && !gameOver) {
+                    current = next;
+                    next = randomBubble();
+                }
+            }
+        }
+
+        if (wonLevel && !quit) {
+            int bonus = 100 + level * 25;
+
+            if (shotLimit > 0)
+                bonus += shotsLeft * 10;
+
+            score += bonus;
+
+            showWinAnimation(level, score, bonus);
+
+            // Only a completed level unlocks the next one.
+            level++;
+
+            clearScreen();
+            showTitle();
+
+            cout << GREEN;
+            cout << "\n          NEW LEVEL UNLOCKED: " << level << "\n";
+            cout << RESET;
+
+            cout << "\n          " << challengeName(level);
+            cout << "\n          " << challengeDescription(level);
+
+            cout.flush();
+            pauseAnimation(1200);
+        }
+    }
+
+    if (gameOver)
+        showGameOver(level, score);
+}
+
+int main() {
+    while (true) {
+        clearScreen();
+        showTitle();
+        showMenu();
+
+        cout << YELLOW << "\nSelect menu: " << RESET;
+
+        int choice;
+
+        if (!(cin >> choice)) {
+            cin.clear();
+            cin.ignore(10000, '\n');
+
+            cout << RED << "Invalid input!\n" << RESET;
+            cout << "Press ENTER...";
+            cin.get();
+
+            continue;
+        }
+
+        cin.ignore(10000, '\n');
+
+        switch (choice) {
+            case 1:
+                playGame();
+                break;
+
+            case 2:
+                showInstructions();
+                break;
+
+            case 3:
+                showAbout();
+                break;
+
+            case 4:
+                clearScreen();
+                cout << CYAN;
+                cout << "\nThanks for playing DEVA BUBBLE SHOOTER!\n";
+                cout << RESET;
+                return 0;
+
+            default:
+                cout << RED << "\nInvalid menu selection!\n"
+                     << RESET;
+
+                cout << "Press ENTER...";
+                cin.get();
+        }
+    }
+}
