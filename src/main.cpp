@@ -5,8 +5,15 @@
 #include <queue>
 #include <random>
 #include <algorithm>
+#include <chrono>
+#include <thread>
+#ifdef _WIN32
+#include <conio.h>
+#include <windows.h>
+#else
 #include <termios.h>
 #include <unistd.h>
+#endif
 
 using namespace std;
 
@@ -69,29 +76,33 @@ char nextColor(char bubble) {
 }
 
 char readKey() {
+#ifdef _WIN32
+    return static_cast<char>(_getch());
+#else
     termios oldSettings, newSettings;
-
     tcgetattr(STDIN_FILENO, &oldSettings);
     newSettings = oldSettings;
     newSettings.c_lflag &= ~(ICANON | ECHO);
     newSettings.c_cc[VMIN] = 1;
     newSettings.c_cc[VTIME] = 0;
-
     tcsetattr(STDIN_FILENO, TCSANOW, &newSettings);
-
     char key = 0;
     read(STDIN_FILENO, &key, 1);
-
     tcsetattr(STDIN_FILENO, TCSANOW, &oldSettings);
     return key;
+#endif
 }
 
 void clearScreen() {
+#ifdef _WIN32
+    system("cls");
+#else
     cout << "\033[2J\033[H";
+#endif
 }
 
 void pauseAnimation(int milliseconds) {
-    usleep(milliseconds * 1000);
+    this_thread::sleep_for(chrono::milliseconds(milliseconds));
 }
 
 void showTitle() {
